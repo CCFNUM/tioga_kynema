@@ -188,9 +188,7 @@ void MeshBlock::processDonors(
             }
             for (j = 0; j < nmesh; j++) {
                 if (j != (meshtag - BASE) && (holemap[j].existWall != 0)) {
-                    if (checkHoleMap(
-                            &x[3 * i], holemap[j].nx, holemap[j].sam,
-                            holemap[j].extents) != 0) {
+                    if (insideBody(&x[3 * i], holemap[j])) {
                         iblank[i] = 0;
                         break;
                     }
@@ -217,9 +215,7 @@ void MeshBlock::processDonors(
             for (j = 0; j < nmesh; j++) {
                 if (j != (meshtag - BASE) && (holemap[j].existWall != 0)) {
                     if (iflag[j] == 0) {
-                        if (checkHoleMap(
-                                &x[3 * i], holemap[j].nx, holemap[j].sam,
-                                holemap[j].extents) != 0) {
+                        if (insideBody(&x[3 * i], holemap[j])) {
                             iblank[i] = 0;
                             break;
                         }
@@ -297,6 +293,39 @@ void MeshBlock::processDonors(
     //
     // now find fringes
     //
+    // A calculated node needs at least one hole-free cell (otherwise its matrix row is empty).
+    // Wall nodes are never receptors: a wall node with a hole-free cell keeps its wall BC
+    // (calculated). A node without a hole-free cell becomes a receptor if it is not a wall
+    // node and has a donor, otherwise a hole. Its cells are inactive either way, so no other
+    // node changes status.
+    std::vector<char> hasHoleFreeCell(nnodes, 0);
+    for (int n = 0; n < ntypes; n++) {
+        const int nvert = nv[n];
+        for (int ic = 0; ic < nc[n]; ic++) {
+            bool holeFree = true;
+            for (int m = 0; m < nvert && holeFree; m++) {
+                holeFree = iblank[vconn[n][nvert * ic + m] - BASE] != 0;
+            }
+            if (holeFree) {
+                for (int m = 0; m < nvert; m++) {
+                    hasHoleFreeCell[vconn[n][nvert * ic + m] - BASE] = 1;
+                }
+            }
+        }
+    }
+    std::vector<char> isWall(nnodes, 0);
+    for (int iw = 0; iw < nwbc; iw++) {
+        isWall[wbcnode[iw] - BASE] = 1;
+    }
+    for (int in = 0; in < nnodes; in++) {
+        if (iblank[in] != 0 && hasHoleFreeCell[in] == 0) {
+            if (isWall[in] != 0 || donorList[in] == nullptr) {
+                iblank[in] = 0;
+            } else {
+                nodeRes[in] = std::numeric_limits<double>::max();
+            }
+        }
+    }
     *nrecords = 0;
     for (i = 0; i < nnodes; i++) {
         verbose = 0;
@@ -309,7 +338,7 @@ void MeshBlock::processDonors(
             TRACEI(iblank[i]);
             TRACED(nodeRes[i]);
         }
-        if (donorList[i] != nullptr && iblank[i] != 0) {
+        if (donorList[i] != nullptr && iblank[i] != 0 && isWall[i] == 0) {
             temp = donorList[i];
             while (temp != nullptr) {
                 if (verbose != 0) TRACED(temp->donorRes);
@@ -530,6 +559,39 @@ void MeshBlock::processDonors(
     /* =============== */
     /* 3. find fringes */
     /* =============== */
+    // A calculated node needs at least one hole-free cell (otherwise its matrix row is empty).
+    // Wall nodes are never receptors: a wall node with a hole-free cell keeps its wall BC
+    // (calculated). A node without a hole-free cell becomes a receptor if it is not a wall
+    // node and has a donor, otherwise a hole. Its cells are inactive either way, so no other
+    // node changes status.
+    std::vector<char> hasHoleFreeCell(nnodes, 0);
+    for (int n = 0; n < ntypes; n++) {
+        const int nvert = nv[n];
+        for (int ic = 0; ic < nc[n]; ic++) {
+            bool holeFree = true;
+            for (int m = 0; m < nvert && holeFree; m++) {
+                holeFree = iblank[vconn[n][nvert * ic + m] - BASE] != 0;
+            }
+            if (holeFree) {
+                for (int m = 0; m < nvert; m++) {
+                    hasHoleFreeCell[vconn[n][nvert * ic + m] - BASE] = 1;
+                }
+            }
+        }
+    }
+    std::vector<char> isWall(nnodes, 0);
+    for (int iw = 0; iw < nwbc; iw++) {
+        isWall[wbcnode[iw] - BASE] = 1;
+    }
+    for (int in = 0; in < nnodes; in++) {
+        if (iblank[in] != 0 && hasHoleFreeCell[in] == 0) {
+            if (isWall[in] != 0 || donorList[in] == nullptr) {
+                iblank[in] = 0;
+            } else {
+                nodeRes[in] = std::numeric_limits<double>::max();
+            }
+        }
+    }
     *nrecords = 0;
     for (i = 0; i < nnodes; i++) {
         verbose = 0;
@@ -538,7 +600,7 @@ void MeshBlock::processDonors(
             TRACEI(iblank[i]);
         }
 
-        if (donorList[i] != nullptr && iblank[i] != 0) {
+        if (donorList[i] != nullptr && iblank[i] != 0 && isWall[i] == 0) {
             temp = donorList[i];
             if (verbose != 0) TRACED(nodeRes[i]);
 

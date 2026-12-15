@@ -338,7 +338,11 @@ public:
 
     void getWallBounds(int* mtag, int* existWall, double wbox[6]);
 
-    void markWallBoundary(int* sam, const int nx[3], const double extents[6]);
+    void markWallBoundary(
+        int* sam,
+        const int nx[3],
+        const double extents[6],
+        std::vector<double>& wallTri);
 
     void markBoundaryAdaptiveMap(
         char nodetype2tag,
