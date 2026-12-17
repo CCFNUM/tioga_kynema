@@ -17,6 +17,7 @@
 /* License along with this library; if not, write to the Free Software */
 /* Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301 USA
  */
+#include <array>
 #include <cstdlib>
 #include <cstdio>
 #include <cstdint>
@@ -182,6 +183,128 @@ int checkHoleMap(
     }
     mm = ix[2] * nx[1] * nx[0] + ix[1] * nx[0] + ix[0];
     return sam[mm];
+}
+
+/**
+ Remove triangles that occur more than once (cells shared by several ranks),
+ compared by their vertices rounded to 1e-10.
+*/
+void uniqueTriangles(std::vector<double>& tri)
+{
+    const size_t ntri = tri.size() / 9;
+    std::vector<std::array<long long, 9>> key(ntri);
+    std::vector<size_t> order(ntri);
+    for (size_t t = 0; t < ntri; t++) {
+        std::array<std::array<long long, 3>, 3> v;
+        for (int p = 0; p < 3; p++) {
+            for (int d = 0; d < 3; d++) v[p][d] = llround(tri[9 * t + 3 * p + d] * 1.0e10);
+        }
+        std::sort(v.begin(), v.end());
+        for (int p = 0; p < 3; p++) {
+            for (int d = 0; d < 3; d++) key[t][3 * p + d] = v[p][d];
+        }
+        order[t] = t;
+    }
+    std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return key[a] < key[b]; });
+    std::vector<double> out;
+    out.reserve(tri.size());
+    for (size_t k = 0; k < ntri; k++) {
+        if (k > 0 && key[order[k]] == key[order[k - 1]]) continue;
+        out.insert(out.end(), tri.begin() + 9 * order[k], tri.begin() + 9 * order[k] + 9);
+    }
+    tri.swap(out);
+}
+
+/**
+ Does the origin lie on the triangle with corners a, b, c (relative to the point)?
+ det = a . (b x c) = 6 x the volume of the tetrahedron (point, a, b, c); the point is
+ in the triangle's plane if its distance |det| / |n| is below 1e-6 of the longest
+ edge, and inside the triangle if the three sub-triangle normals agree with n.
+*/
+static bool pointOnTriangle(const double a[3], const double b[3], const double c[3], double det)
+{
+    double e0[3], e1[3], e2[3];
+    for (int d = 0; d < 3; d++) {
+        e0[d] = b[d] - a[d];
+        e1[d] = c[d] - b[d];
+        e2[d] = a[d] - c[d];
+    }
+    const double n[3] = {
+        e0[1] * (c[2] - a[2]) - e0[2] * (c[1] - a[1]),
+        e0[2] * (c[0] - a[0]) - e0[0] * (c[2] - a[2]),
+        e0[0] * (c[1] - a[1]) - e0[1] * (c[0] - a[0])};
+    const double nn = sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+    if (nn <= 0.0) return false;
+    const double lmax = sqrt(std::max({e0[0] * e0[0] + e0[1] * e0[1] + e0[2] * e0[2],
+                                       e1[0] * e1[0] + e1[1] * e1[1] + e1[2] * e1[2],
+                                       e2[0] * e2[0] + e2[1] * e2[1] + e2[2] * e2[2]}));
+    const double tol = 1.0e-6 * lmax;
+    if (fabs(det) / nn > tol) return false;
+    // sub-triangle normals (origin, p, q) for the edges a-b, b-c, c-a
+    const double* P[3] = {a, b, c};
+    for (int k = 0; k < 3; k++) {
+        const double* p = P[k];
+        const double* q = P[(k + 1) % 3];
+        const double m[3] = {
+            p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]};
+        if (m[0] * n[0] + m[1] * n[1] + m[2] * n[2] < -1.0e-9 * nn * nn) return false;
+    }
+    return true;
+}
+
+/**
+ Generalized winding number of point x with respect to the triangles in tri
+ (9 coordinates each, normal pointing out of the body):
+ 1 inside a closed body, 0 outside, 0.5 inside a half body cut by a symmetry plane,
+ near 0 next to the open edge of a wall patch.
+ If onWall is given, it is set when x lies on one of the triangles (within 1e-6 of
+ the triangle size); the winding number is then undefined and 0 is returned.
+*/
+double windingNumber(const double* x, const std::vector<double>& tri, bool* onWall)
+{
+    if (onWall != nullptr) *onWall = false;
+    double sum = 0.0;
+    for (size_t t = 0; t < tri.size(); t += 9) {
+        double a[3], b[3], c[3];
+        for (int d = 0; d < 3; d++) {
+            a[d] = tri[t + d] - x[d];
+            b[d] = tri[t + 3 + d] - x[d];
+            c[d] = tri[t + 6 + d] - x[d];
+        }
+        const double la = sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+        const double lb = sqrt(b[0] * b[0] + b[1] * b[1] + b[2] * b[2]);
+        const double lc = sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]);
+        const double det = a[0] * (b[1] * c[2] - b[2] * c[1]) -
+                           a[1] * (b[0] * c[2] - b[2] * c[0]) +
+                           a[2] * (b[0] * c[1] - b[1] * c[0]);
+        if (onWall != nullptr && pointOnTriangle(a, b, c, det)) {
+            *onWall = true;
+            return 0.0;
+        }
+        const double den = la * lb * lc +
+                           (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) * lc +
+                           (b[0] * c[0] + b[1] * c[1] + b[2] * c[2]) * la +
+                           (c[0] * a[0] + c[1] * a[1] + c[2] * a[2]) * lb;
+        sum += 2.0 * atan2(det, den);
+    }
+    return sum / (4.0 * M_PI);
+}
+
+/**
+ Is x inside the body of hole map h? Interior cells: yes. Wall cells (2) straddle
+ the wall, so there the body's wall triangles decide (winding number > 0.25:
+ between 0 in the fluid and 0.5 for a half body on a symmetry plane).
+ A point lying on the body's wall (a node of another grid on a coincident wall,
+ e.g. a background end wall under a component grid) is on the boundary of the
+ body, not inside it.
+*/
+bool insideBody(const double* x, const HOLEMAP& h)
+{
+    const int s = checkHoleMap(x, h.nx, h.sam, h.extents);
+    if (s != 2) return s != 0;
+    bool onWall = false;
+    const double w = windingNumber(x, h.wallTri, &onWall);
+    return !onWall && w > 0.25;
 }
 
 int search_octant(
@@ -367,8 +490,10 @@ void fillHoleMap(int* holeMap, const int ix[3], int isym)
             }
         }
     }
+    // 0 outside, 1 inside, 2 wall cell (contains a wall cell of the near-body
+    // grid: may be partly in the fluid, see insideBody)
     for (i = 0; i < ix[2] * ix[1] * ix[0]; i++) {
-        holeMap[i] = static_cast<int>(holeMap[i] == 0 || holeMap[i] == 2);
+        holeMap[i] = (holeMap[i] == 2) ? 2 : static_cast<int>(holeMap[i] == 0);
     }
 }
 

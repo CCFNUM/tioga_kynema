@@ -537,6 +537,17 @@ void tioga::profile()
 
 void tioga::performConnectivity()
 {
+    // TIOGA_ISYM overrides the symmetry flag of the original hole map (Accel never sets it):
+    // the flood fill skips the axis normal to the symmetry plane, 1 = x, 2 = y, 3 = z (default 3)
+    if (const char* s = std::getenv("TIOGA_ISYM")) {
+        isym = std::atoi(s);
+    }
+    static bool reported = false;
+    if (myid == 0 && !reported) {
+        std::printf("TIOGA: %s hole map, isym %d\n",
+                    USE_ADAPTIVE_HOLEMAP != 0 ? "adaptive (isym unused)" : "original", isym);
+        reported = true;
+    }
     this->myTimer("tioga::performConnectivity", 0);
     if (USE_ADAPTIVE_HOLEMAP != 0) {
         this->myTimer("tioga::getAdaptiveHoleMap", 0);

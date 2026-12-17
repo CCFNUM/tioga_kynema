@@ -1077,8 +1077,78 @@ void MeshBlock::getWallBounds(int* mtag, int* existWall, double wbox[6])
     }
 }
 
+namespace {
+/**
+ Append the wall faces of one cell as triangles (9 coordinates each) to wallTri.
+ A face is a wall face if all its nodes are wall nodes. The cell lies on the fluid
+ side, so each face is oriented with its mean normal (diagonal cross product) pointing
+ from the face centroid towards the cell centroid. The first cell layer is much thinner
+ than the face is warped, so the side test must use the face centroid and the mean
+ normal, not a corner and one triangle.
+*/
+void addWallTriangles(
+    const int* cellNodes,
+    const int nvert,
+    const std::vector<int>& isWallNode,
+    const double* x,
+    std::vector<double>& wallTri)
+{
+    // faces per cell type (BASE 1), same tables as MeshBlock::tagBoundaryFaces
+    const int nfaces[4] = {4, 5, 5, 6};
+    const int numfaceverts[4][6] = {
+        {3, 3, 3, 3, 0, 0}, {4, 3, 3, 3, 3, 0}, {3, 4, 4, 4, 3, 0}, {4, 4, 4, 4, 4, 4}};
+    const int faceInfo[4][6][4] = {
+        {{1, 2, 3, 0}, {1, 4, 2, 0}, {2, 4, 3, 0}, {1, 3, 4, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}},
+        {{1, 2, 3, 4}, {1, 5, 2, 0}, {2, 5, 3, 0}, {4, 3, 5, 0}, {1, 4, 5, 0}, {0, 0, 0, 0}},
+        {{1, 2, 3, 0}, {1, 4, 5, 2}, {2, 5, 6, 3}, {1, 3, 6, 4}, {4, 6, 5, 0}, {0, 0, 0, 0}},
+        {{1, 2, 3, 4}, {1, 5, 6, 2}, {2, 6, 7, 3}, {3, 7, 8, 4}, {1, 4, 8, 5}, {5, 8, 7, 6}}};
+    const int celltypes[9] = {-1, -1, -1, -1, 0, 1, 2, -1, 3};
+    const int ctype = celltypes[nvert];
+    if (ctype < 0) return;
+
+    double xc[3] = {0.0, 0.0, 0.0};
+    for (int v = 0; v < nvert; v++) {
+        for (int d = 0; d < 3; d++) xc[d] += x[3 * (cellNodes[v] - BASE) + d] / nvert;
+    }
+    for (int f = 0; f < nfaces[ctype]; f++) {
+        const int nfv = numfaceverts[ctype][f];
+        const double* P[4];
+        bool wallFace = true;
+        for (int v = 0; v < nfv && wallFace; v++) {
+            const int node = cellNodes[faceInfo[ctype][f][v] - 1] - BASE;
+            wallFace = isWallNode[node] == 1;
+            P[v] = &x[3 * node];
+        }
+        if (!wallFace) continue;
+        // mean normal: (P2 - P0) x (P3 - P1) for quads, (P1 - P0) x (P2 - P0) for triangles
+        const double* e0a = (nfv == 4) ? P[2] : P[1];
+        const double* e1a = (nfv == 4) ? P[3] : P[2];
+        const double* e1b = (nfv == 4) ? P[1] : P[0];
+        double u[3], w[3], fc[3] = {0.0, 0.0, 0.0};
+        for (int d = 0; d < 3; d++) {
+            u[d] = e0a[d] - P[0][d];
+            w[d] = e1a[d] - e1b[d];
+            for (int v = 0; v < nfv; v++) fc[d] += P[v][d] / nfv;
+        }
+        const double nrm[3] = {
+            u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]};
+        const bool keep = nrm[0] * (xc[0] - fc[0]) + nrm[1] * (xc[1] - fc[1]) +
+                              nrm[2] * (xc[2] - fc[2]) >= 0.0;
+        if (!keep) std::reverse(P, P + nfv);
+        for (int t = 0; t + 2 < nfv; t++) {
+            for (const double* p : {P[0], P[t + 1], P[t + 2]}) {
+                wallTri.insert(wallTri.end(), p, p + 3);
+            }
+        }
+    }
+}
+} // namespace
+
 void MeshBlock::markWallBoundary(
-    int* sam, const int nx[3], const double extents[6])
+    int* sam,
+    const int nx[3],
+    const double extents[6],
+    std::vector<double>& wallTri)
 {
     int i, j, k, m, n;
     int nvert;
@@ -1168,6 +1238,7 @@ void MeshBlock::markWallBoundary(
                         }
                     }
                 }
+                addWallTriangles(&vconn[n][nvert * i], nvert, inode, x, wallTri);
             }
             m++;
         }

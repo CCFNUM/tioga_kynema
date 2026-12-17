@@ -71,6 +71,9 @@ int checkHoleMap(
     const double* x, const int* nx, int* sam, const double* extents);
 int checkAdaptiveHoleMap(double* xpt, ADAPTIVE_HOLEMAP* AHM);
 void fillHoleMap(int* holeMap, const int ix[3], int isym);
+void uniqueTriangles(std::vector<double>& tri);
+double windingNumber(const double* x, const std::vector<double>& tri, bool* onWall = nullptr);
+bool insideBody(const double* x, const HOLEMAP& h);
 void octant_children(
     uint8_t children_level,
     uint32_t idx,

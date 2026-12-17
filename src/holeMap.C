@@ -169,8 +169,31 @@ void tioga::getHoleMap()
         if (holeMap[meshtag - 1].existWall != 0) {
             mb->markWallBoundary(
                 holeMap[meshtag - 1].samLocal, holeMap[meshtag - 1].nx,
-                holeMap[meshtag - 1].extents);
+                holeMap[meshtag - 1].extents, holeMap[meshtag - 1].wallTri);
         }
+    }
+    //
+    // every rank needs all wall triangles of every mesh tag
+    //
+    int nproc;
+    MPI_Comm_size(scomm, &nproc);
+    std::vector<int> counts(nproc), displs(nproc);
+    for (i = 0; i < maxtag; i++) {
+        if (holeMap[i].existWall == 0) continue;
+        std::vector<double> local;
+        local.swap(holeMap[i].wallTri);
+        int nlocal = static_cast<int>(local.size());
+        MPI_Allgather(&nlocal, 1, MPI_INT, counts.data(), 1, MPI_INT, scomm);
+        int ntotal = 0;
+        for (int p = 0; p < nproc; p++) {
+            displs[p] = ntotal;
+            ntotal += counts[p];
+        }
+        holeMap[i].wallTri.resize(ntotal);
+        MPI_Allgatherv(
+            local.data(), nlocal, MPI_DOUBLE, holeMap[i].wallTri.data(),
+            counts.data(), displs.data(), MPI_DOUBLE, scomm);
+        uniqueTriangles(holeMap[i].wallTri);
     }
     //
     // allreduce the holeMap of each mesh
