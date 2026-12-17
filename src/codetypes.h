@@ -253,6 +253,8 @@ typedef struct HOLEMAP
     int* samLocal;
     int* sam;
     double extents[6];
+    std::vector<double> wallTri; /**< wall triangles of all blocks of this mesh tag,
+                                    9 coordinates each, normal (B-A)x(C-A) into the fluid */
 } HOLEMAP;
 
 typedef struct OBB
